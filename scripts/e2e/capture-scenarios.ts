@@ -2,7 +2,6 @@
 import { resolve } from 'node:path'
 
 import { artifacts, until } from './processes.ts'
-import { newTask } from './ui.ts'
 
 import type { Stack } from './stack.ts'
 import type { Scenario } from './ui.ts'
@@ -77,7 +76,7 @@ export const captureScenarios: Scenario[] = [
 
       await call(stack, 'POST', `${dashboards}/${dashboard.id}/panels`, { title, kind, code })
 
-      await newTask(page)
+      await page.getByRole('button', { name: 'Stats', exact: true }).click()
       await page.getByRole('button', { name: 'Add card', exact: true }).click()
       await page.getByRole('button', { name: 'Add Pinned panel' }).first().click()
       await page.getByRole('button', { name: /Older dashboard/ }).click()

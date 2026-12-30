@@ -1,0 +1,75 @@
+# Temporary: repeats the Task menu copy tests to reproduce #9215. This branch is never merged.
+name: repro-9215
+on:
+  push:
+    branches: [tmp/repro-9215]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    name: Repeat (setup complete ${{ matrix.setup }}, run ${{ matrix.n }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [1, 0]
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/android/rtcview/go.mod
+          cache: false
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Accept SDK licenses and install platform
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "platform-tools"
+      - name: Build the app and its device tests
+        working-directory: apps/android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Write the loop
+        run: |
+          cat > "$RUNNER_TEMP/repeat.sh" <<'SH'
+          set -u
+          for apk in $(find app/build/outputs/apk -name '*.apk' -path '*debug*'); do adb install -r -t "$apk"; done
+          adb shell settings put secure user_setup_complete "$SETUP"
+          adb logcat -c
+          failures=0; runs=0; end=$((SECONDS + 1500))
+          while [ "$SECONDS" -lt "$end" ] && [ "$failures" -lt 3 ]; do
+            out=$(timeout 180 adb shell am instrument -w \
+              -e class ai.nuphos.android.ConversationCopyMenuDeviceTest \
+              -e listener ai.nuphos.android.FreshLaunchLists,ai.nuphos.android.OnboardingOffInTests \
+              ai.nuphos.android.test/androidx.test.runner.AndroidJUnitRunner)
+            runs=$((runs + 1))
+            if ! printf '%s' "$out" | grep -q 'OK ('; then
+              failures=$((failures + 1)); echo "--- run $runs failed"; printf '%s\n' "$out" | head -30
+            fi
+          done
+          crashes=$(adb logcat -d -b events | grep -c 'am_crash.*com.android.systemui')
+          adb logcat -d -b crash | head -60
+          echo "runs=$runs failures=$failures systemui_crashes=$crashes"
+          [ "$failures" = 0 ]
+          SH
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          SETUP: ${{ matrix.setup }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: apps/android
+          script: bash "$RUNNER_TEMP/repeat.sh"

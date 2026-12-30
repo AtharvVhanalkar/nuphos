@@ -78,6 +78,14 @@ export const captureScenarios: Scenario[] = [
         return layout.personal?.runners?.length ?? 0
       }
       const stats = () => page.getByRole('button', { name: 'Stats', exact: true }).click()
+      // Stats is clicked only once the app is back, or its landing page replaces it.
+      const reloadToStats = async () => {
+        await page.reload()
+        await page.getByText('No Bots yet').waitFor()
+        await page.waitForTimeout(5_000)
+        await stats()
+        await page.getByRole('button', { name: 'Add card', exact: true }).waitFor()
+      }
       const unpin = page.getByRole('button', { name: 'Unpin from home' })
       const openBoardButtons = page.getByRole('button', { name: 'Open board', exact: true })
       const shootPage = async (name: string) => {
@@ -106,8 +114,7 @@ export const captureScenarios: Scenario[] = [
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
       await call(stack, 'DELETE', `${boards}/${board.id}/runners/${runnerIds[5]}`)
 
-      await page.reload()
-      await stats()
+      await reloadToStats()
       await page.mouse.move(700, 400)
       await until('the cards to come back after a reload', async () => (await unpin.count()) >= 5)
       await page.waitForTimeout(5_000)
@@ -124,8 +131,7 @@ export const captureScenarios: Scenario[] = [
 
       await unpin.first().click({ force: true })
       await until('one pin fewer to be saved', async () => (await pinned()) === before - 1)
-      await page.reload()
-      await stats()
+      await reloadToStats()
       await page.waitForTimeout(6_000)
       if ((await pinned()) !== before - 1) throw new Error('the unpin did not survive a reload')
       console.log(`unpinned: ${before} -> ${await pinned()} pins after reload`)

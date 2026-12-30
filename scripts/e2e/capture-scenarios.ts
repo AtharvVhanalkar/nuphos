@@ -49,13 +49,7 @@ export const captureScenarios: Scenario[] = [
         html: '<!doctype html><p>Fictitious board</p>',
       })
       const runnerIds: string[] = []
-
-      for (const [, , code] of PANELS.slice(0, 3)) {
-        const runner = await call<{ id?: string; runner?: { id: string } }>(stack, 'POST', `${boards}/${board.id}/runners`, { code })
-        const id = runner.id ?? runner.runner?.id
-
-        if (!id) throw new Error(`no runner id: ${JSON.stringify(runner)}`)
-        runnerIds.push(id)
+      const runAndWait = async (id: string) => {
         await call(stack, 'POST', `${boards}/${board.id}/runners/${id}/run`)
         await until(`runner ${id} to finish`, async () => {
           const listed = await call<{ items: { id: string; data: { ranAt?: string } }[] }>(stack, 'GET', `${boards}/${board.id}/items`)
@@ -63,36 +57,79 @@ export const captureScenarios: Scenario[] = [
           return listed.items.some((item) => item.id === id && item.data.ranAt)
         }, 180_000)
       }
-      const dashboards = `/teams/${stack.teamId}/dashboards`
-      const dashboard = await call<{ id: string }>(stack, 'POST', dashboards, {
-        name: 'Older dashboard (fictitious)',
-        visibility: 'team',
-        timeRange: {
-          periodStart: new Date(Date.now() - 30 * 86_400_000).toISOString(),
-          periodEnd: new Date().toISOString(),
-        },
-      })
-      const [kind, title, code] = PANELS[3]
+      const addRunner = async (code: string) => {
+        const runner = await call<{ id?: string; runner?: { id: string } }>(stack, 'POST', `${boards}/${board.id}/runners`, { code })
+        const id = runner.id ?? runner.runner?.id
 
-      await call(stack, 'POST', `${dashboards}/${dashboard.id}/panels`, { title, kind, code })
+        if (!id) throw new Error(`no runner id: ${JSON.stringify(runner)}`)
+        runnerIds.push(id)
 
-      await page.getByRole('button', { name: 'Stats', exact: true }).click()
+        return id
+      }
+
+      // Three good results, one that never ran, one that fails, one deleted after pinning.
+      for (const [, , code] of PANELS.slice(0, 3)) await runAndWait(await addRunner(code))
+      await addRunner(PANELS[3][2])
+      await runAndWait(await addRunner(`export default () => { throw new Error('sample failure') }`))
+      await runAndWait(await addRunner(PANELS[0][2].replace("title: 'Spend'", "title: 'To be deleted'")))
+      const pinned = async () => {
+        const layout = await call<{ personal: { runners?: unknown[] } | null }>(stack, 'GET', `/teams/${stack.teamId}/home-layout`)
+
+        return layout.personal?.runners?.length ?? 0
+      }
+      const stats = () => page.getByRole('button', { name: 'Stats', exact: true }).click()
+      const unpin = page.getByRole('button', { name: 'Unpin from home' })
+      const openBoardButtons = page.getByRole('button', { name: 'Open board', exact: true })
+      const shootPage = async (name: string) => {
+        await shoot(page, name)
+        for (const part of [1, 2]) {
+          await page.mouse.wheel(0, 650)
+          await page.waitForTimeout(1_500)
+          await shoot(page, `${name}-scroll${part}`)
+        }
+        await page.mouse.wheel(0, -5_000)
+      }
+
+      await stats()
       await page.getByRole('button', { name: 'Add card', exact: true }).click()
-      await page.getByRole('button', { name: 'Add Pinned panel' }).first().click()
-      await page.getByRole('button', { name: /Older dashboard/ }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Pinned panel', exact: true }).click()
       await page.getByRole('button', { name: /Release health/ }).last().click()
       const checks = page.getByRole('dialog').getByRole('checkbox')
 
-      await until('the panels to be listed', async () => (await checks.count()) >= 4)
-      for (const index of [0, 1, 2]) await checks.nth(index).click()
-      await page.waitForTimeout(1_000)
+      await until('the runners to be listed', async () => (await checks.count()) === 6)
+      for (let index = 0; index < 6; index++) {
+        await checks.nth(index).click()
+        await page.waitForTimeout(400)
+      }
+      await until('six pins to be saved', async () => (await pinned()) === 6)
       await shoot(page, '9150-picker')
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
-      await page.waitForTimeout(8_000)
-      await shoot(page, '9150-home')
-      await page.mouse.wheel(0, 700)
-      await page.waitForTimeout(2_000)
-      await shoot(page, '9150-home-scrolled')
+      await call(stack, 'DELETE', `${boards}/${board.id}/runners/${runnerIds[5]}`)
+
+      await page.reload()
+      await stats()
+      await page.mouse.move(700, 400)
+      await until('the cards to come back after a reload', async () => (await unpin.count()) >= 5)
+      await page.waitForTimeout(5_000)
+      console.log(`after reload: ${await unpin.count()} unpin buttons, ${await openBoardButtons.count()} open buttons, ${await pinned()} saved pins`)
+      await shootPage('9150-home')
+
+      await openBoardButtons.first().click()
+      await page.getByText('Fictitious board').or(page.getByText('Release health (fictitious)')).first().waitFor()
+      await page.waitForTimeout(5_000)
+      await shoot(page, '9150-open-board')
+      await stats()
+      await until('the cards', async () => (await unpin.count()) >= 5)
+      const before = await pinned()
+
+      await unpin.first().click({ force: true })
+      await until('one pin fewer to be saved', async () => (await pinned()) === before - 1)
+      await page.reload()
+      await stats()
+      await page.waitForTimeout(6_000)
+      if ((await pinned()) !== before - 1) throw new Error('the unpin did not survive a reload')
+      console.log(`unpinned: ${before} -> ${await pinned()} pins after reload`)
+      await shootPage('9150-after-unpin')
     },
   },
 ]

@@ -7,11 +7,24 @@ const asked = new Map()
 let nextRequest = 1_000_000
 
 /** A call a runtime has announced with its title and input, as the Inbox shows it. */
-const titledCall = {
-  title: 'mcp__e2e__clear_build',
+const CLEAR = 'mcp__e2e__clear_build'
+const clearing = {
+  title: CLEAR,
   kind: 'other',
+  content: [],
   rawInput: { description: 'Clear the build cache', path: '/srv/app/build', recursive: true },
-  announce: true,
+}
+// Announced under its name, asked for under a title in the agent's words, then ended.
+const titledCall = {
+  ...clearing,
+  title: 'Clear the build cache',
+  name: CLEAR,
+  announce: { ...clearing, status: 'pending', _meta: { claudeCode: { toolName: CLEAR } } },
+  end: (answer) => ({
+    _meta: { claudeCode: { toolName: CLEAR } },
+    status: answer === 'allow' ? 'completed' : 'failed',
+    rawOutput: [{ type: 'text', text: answer === 'allow' ? 'freed 3 folders' : 'not allowed' }],
+  }),
 }
 
 const HOST_TOOL = 'mcp__nuphos-tools__local_exec'
@@ -69,7 +82,7 @@ export async function askPermission(
   toolCall = { title: 'echo e2e', kind: 'execute' },
 ) {
   const id = nextRequest++
-  const { announce, ...call } = toolCall
+  const { announce, end, ...call } = toolCall
   const toolCallId = randomUUID()
   const answered = new Promise((resolve) => asked.set(id, resolve))
   const started = Date.now()
@@ -100,6 +113,15 @@ export async function askPermission(
   })
   const outcome = (await answered)?.outcome
   const answer = outcome?.optionId ?? outcome?.outcome ?? 'none'
+
+  if (end)
+    send({
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId, ...end(answer) },
+      },
+    })
 
   log({
     sessionId,

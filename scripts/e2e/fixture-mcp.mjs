@@ -127,13 +127,18 @@ async function shownCall(send, sessionId, name, args) {
   update({
     sessionUpdate: 'tool_call',
     title: `mcp__nuphos-tools__${name}`,
-    status: 'in_progress',
+    kind: 'other',
+    content: [],
+    status: 'pending',
     rawInput: args,
+    // Claude Code names the tool here too, next to the title.
+    _meta: { claudeCode: { toolName: `mcp__nuphos-tools__${name}` } },
   })
   const message = await call(sessionId, name, args)
 
   update({
     sessionUpdate: 'tool_call_update',
+    _meta: { claudeCode: { toolName: `mcp__nuphos-tools__${name}` } },
     status: 'completed',
     rawOutput: message.result?.content,
   })

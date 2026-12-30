@@ -146,7 +146,7 @@ export const captureScenarios: Scenario[] = [
       await until('the cards', async () => (await unpin.count()) >= 5)
       const before = await pinned()
 
-      await unpin.first().click({ force: true })
+      await unpin.nth(1).click({ force: true }) // The first card is the dashboard panel.
       await until('one pin fewer to be saved', async () => (await pinned()) === before - 1)
       await reloadToStats()
       await page.waitForTimeout(6_000)

@@ -1,0 +1,44 @@
+name: iOS setting tests
+on:
+  push:
+    branches: ['ci/ios-setting-*']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/android/rtcview/go.mod
+          cache: false
+      - name: Session tests
+        if: always()
+        run: bash apps/ios/tests/auth-session.sh
+      - name: Transport tests
+        if: always()
+        working-directory: apps/ios
+        run: |
+          set -euo pipefail
+          type=$(xcrun simctl list devicetypes | sed -n 's/^iPhone 17 Pro (\(.*\))$/\1/p' | head -1)
+          runtime=$(xcrun simctl list runtimes -j | node -e '
+            const ios = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
+              .filter((r) => r.isAvailable && r.identifier.includes("SimRuntime.iOS"))
+              .filter((r) => r.supportedDeviceTypes.some((d) => d.name === "iPhone 17 Pro"))
+              .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))
+            console.log(ios.at(-1).identifier)')
+          xcodebuild -project nuphos-ios.xcodeproj -scheme nuphos-ios -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing -quiet
+          udid=$(xcrun simctl create unit "$type" "$runtime")
+          xcrun simctl bootstatus "$udid" -b > /dev/null
+          xcodebuild -project nuphos-ios.xcodeproj -scheme nuphos-ios -configuration Debug \
+            -destination "id=$udid" -derivedDataPath build \
+            -only-testing:nuphos-iosTests/TeamTextTransportTests \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test-without-building

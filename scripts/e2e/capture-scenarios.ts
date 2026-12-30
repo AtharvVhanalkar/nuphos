@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 
 import { artifacts, until } from './processes.ts'
 
+import { newTask } from './ui.ts'
 import type { Stack } from './stack.ts'
 import type { Scenario } from './ui.ts'
 import type { Page } from 'playwright-core'
@@ -83,6 +84,8 @@ export const captureScenarios: Scenario[] = [
         await page.reload()
         await page.getByText('No Bots yet').waitFor()
         await page.waitForTimeout(5_000)
+        // A team without Bots reopens on the first-Bot page, with Stats still marked: leave first.
+        await newTask(page)
         await stats()
         await page.getByRole('button', { name: 'Add card', exact: true }).waitFor()
       }

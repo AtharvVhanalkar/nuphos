@@ -101,6 +101,20 @@ export const captureScenarios: Scenario[] = [
         await page.mouse.wheel(0, -5_000)
       }
 
+      // A Dashboard with one panel, so the picker shows both kinds side by side.
+      const dashboards = `/teams/${stack.teamId}/dashboards`
+      const older = await call<{ id?: string; dashboard?: { id: string } }>(stack, 'POST', dashboards, {
+        name: 'Older dashboard (fictitious)',
+        visibility: 'team',
+        timeRange: { periodStart: '2026-03-01T00:00:00.000Z', periodEnd: '2026-03-31T23:59:59.999Z' },
+      })
+
+      await call(stack, 'POST', `${dashboards}/${older.id ?? older.dashboard!.id}/panels`, {
+        title: 'Fictitious older panel',
+        kind: 'scalar',
+        code: PANELS[0][2],
+      })
+
       await stats()
       await page.getByRole('button', { name: 'Add card', exact: true }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Pinned panel', exact: true }).click()

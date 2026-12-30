@@ -1,0 +1,64 @@
+name: iOS scroll script
+on:
+  push:
+    branches: ['ci/ios-scroll-*']
+permissions:
+  contents: read
+jobs:
+  scroll:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/android/rtcview/go.mod
+          cache: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - working-directory: apps/ios
+        run: |
+          set +e -uo pipefail
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          f=nuphos-ios/Views/Chat/TranscriptList.swift
+          type=$(xcrun simctl list devicetypes | sed -n 's/^iPhone 17 Pro (\(.*\))$/\1/p' | head -1)
+          runtime=$(xcrun simctl list runtimes -j | node -e '
+            const ios = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
+              .filter((r) => r.isAvailable && r.identifier.includes("SimRuntime.iOS"))
+              .filter((r) => r.supportedDeviceTypes.some((d) => d.name === "iPhone 17 Pro"))
+              .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))
+            console.log(ios.at(-1).identifier)')
+          udid=$(xcrun simctl create iphone "$type" "$runtime")
+          sed -i '' 's/{1\.\.60}/{1..240}/' tests/scroll-simulator.sh # a busy CI Mac
+          # Where the button and the composer are, printed beside the two cases.
+          perl -0pi -e 's/("composerTop=\\\(composerTop\) buttonBefore)/"button=\\(latestButton.frame) safeTop=\\(view.safeAreaInsets.top) composer=\\(composerFrame.layoutFrame) " + $1/' "$f"
+          cp "$f" "$RUNNER_TEMP/head.swift"
+          variant() {
+            cp "$RUNNER_TEMP/head.swift" "$f"
+            case $1 in
+              main) perl -0pi -e 's/ \|\| latestButton\.frame\.minY < view\.safeAreaInsets\.top//' "$f";;
+              intersects) perl -0pi -e 's/latestButton\.frame\.minY < view\.safeAreaInsets\.top/latestButton.frame.intersects(CGRect(x: 0, y: 0, width: view.bounds.width, height: view.safeAreaInsets.top))/' "$f";;
+              composer) perl -0pi -e 's/(func makeUIViewController\(context: Context\) -> TranscriptController \{\n        let controller = TranscriptController\(\)\n)/$1        controller.setComposer(AnyView(Color.clear.frame(height: 60)))\n/' "$f";;
+            esac
+            echo "=== $1: $(git diff --shortstat -- "$f")"; diff "$RUNNER_TEMP/head.swift" "$f"
+            xcodebuild build -project nuphos-ios.xcodeproj -scheme nuphos-ios -destination "id=$udid" \
+              -derivedDataPath build > "$out/build-$1.log" 2>&1 || { grep -E "error:" "$out/build-$1.log" | sort -u | head; tail -5 "$out/build-$1.log"; return; }
+            xcrun simctl bootstatus "$udid" -b > /dev/null
+            xcrun simctl install "$udid" build/Build/Products/Debug-iphonesimulator/nuphos-ios.app || ls build/Build/Products/Debug-iphonesimulator
+            for n in 1 2; do
+              bash tests/scroll-simulator.sh "$udid" > "$out/$1-$n.log" 2>&1; echo "RESULT $1 run $n: exit $?"
+              grep -E "FAIL|Timed out|passed=false|name=latest_" "$out/$1-$n.log" | sed 's/.*scroll_regression/scroll/' | cut -c1-600
+              sleep 3; xcrun simctl io "$udid" screenshot "$out/$1-$n.png" > /dev/null 2>&1
+            done
+          }
+          variant head; variant main; variant composer; variant intersects
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scroll
+          path: ${{ runner.temp }}/out

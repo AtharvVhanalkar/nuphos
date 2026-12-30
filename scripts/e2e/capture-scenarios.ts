@@ -146,7 +146,16 @@ export const captureScenarios: Scenario[] = [
       await until('the cards', async () => (await unpin.count()) >= 5)
       const before = await pinned()
 
-      await unpin.nth(1).click({ force: true }) // The first card is the dashboard panel.
+      // Unpin the "Spend" runner card: hover its title first, as a person would.
+      await page.getByText('Spend', { exact: true }).first().hover()
+      await page.waitForTimeout(800)
+      const spend = await page.getByText('Spend', { exact: true }).first().boundingBox()
+      const boxes = await Promise.all((await unpin.all()).map(async (button) => ({ button, box: await button.boundingBox() })))
+      const own = boxes.find(({ box }) => box && spend && Math.abs(box.y - spend.y) < 30 && box.x > spend.x && box.x - spend.x < 420)
+
+      console.log(`unpin buttons at ${JSON.stringify(boxes.map(({ box }) => box && [Math.round(box.x), Math.round(box.y)]))}, Spend at ${JSON.stringify(spend)}`)
+      if (!own) throw new Error('no unpin button on the Spend card')
+      await own.button.click()
       await until('one pin fewer to be saved', async () => (await pinned()) === before - 1)
       await reloadToStats()
       await page.waitForTimeout(6_000)

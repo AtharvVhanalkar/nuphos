@@ -134,7 +134,7 @@ async function shownCall(send, sessionId, name, args) {
 
   update({
     sessionUpdate: 'tool_call_update',
-    status: 'completed',
+    status: message.error || message.result?.isError ? 'failed' : 'completed',
     rawOutput: message.result?.content,
   })
 
